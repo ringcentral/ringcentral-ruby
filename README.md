@@ -96,8 +96,11 @@ rc.authorize
 account = rc.get('/restapi/v2/accounts/~').body
 ```
 
-Call `authorize` again when the access token expires. Automatic refresh applies
-only to tokens issued with a refresh token.
+The SDK repeats the client credentials exchange when an API request needs a new
+access token. Call `rc.refresh` to renew the token explicitly, or set
+`rc.auto_refresh = true` before authorization to schedule renewal in the
+background. If you save the token for reuse, keep its `grant_type` and `expires_at`
+fields so the SDK can renew it after loading it again.
 
 ## Samples
 
@@ -128,9 +131,8 @@ Above will be translated to
 
 ### Token Refresh
 
-Access token expires. You need to call `rc.refresh()` before it expires. If you
-want the SDK to do auto refresh please `rc.auto_refresh = true` before
-authorization.
+Call `rc.refresh` to renew an access token explicitly. Set `rc.auto_refresh = true`
+before authorization to schedule renewal in the background.
 
 ### Load pre-existing token
 
@@ -291,12 +293,26 @@ prints the account response as formatted JSON.
 bundle exec ruby api_test/client_credentials_smoke.rb
 ```
 
+Add `--test-renewal` to simulate expiry and verify that a second account lookup
+automatically renews the token and returns the same account.
+
+```sh
+bundle exec ruby api_test/client_credentials_smoke.rb --test-renewal
+```
+
 **JWT**
 
 Also set `RINGCENTRAL_JWT_TOKEN` to the JWT for the test extension.
 
 ```sh
 bundle exec ruby api_test/jwt_smoke.rb
+```
+
+Add `--test-renewal` to exchange the refresh token and verify that the renewed
+access token can retrieve the same account.
+
+```sh
+bundle exec ruby api_test/jwt_smoke.rb --test-renewal
 ```
 
 **Authorization code**
@@ -309,6 +325,12 @@ the code using PKCE.
 
 ```sh
 bundle exec ruby api_test/auth_code_smoke.rb
+```
+
+Add `--test-renewal` to verify the refresh-token exchange after browser approval.
+
+```sh
+bundle exec ruby api_test/auth_code_smoke.rb --test-renewal
 ```
 
 ### Continuous integration

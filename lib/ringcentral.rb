@@ -1,11 +1,16 @@
 require 'base64'
 require 'addressable/uri'
 require 'json'
+require 'monitor'
 require 'concurrent'
 require 'faraday'
 require 'faraday/multipart'
 
 class RingCentral
+  TOKEN_ENDPOINT = '/restapi/oauth/token'
+  CLIENT_CREDENTIALS_GRANT = 'client_credentials'
+  private_constant :TOKEN_ENDPOINT, :CLIENT_CREDENTIALS_GRANT
+
   def self.PRODUCTION_SERVER
     'https://platform.ringcentral.com'
   end
@@ -21,6 +26,7 @@ class RingCentral
     @debug_mode = debug_mode
     @token = nil
     @timer = nil
+    @authorization_lock = Monitor.new
     @faraday = Faraday.new(url: server, request: { params_encoder: Faraday::FlatParamsEncoder }) do |faraday|
       faraday.request :multipart
       faraday.request :url_encoded
@@ -30,13 +36,17 @@ class RingCentral
   end
 
   def token=(value)
-    @token = value
-    if @timer != nil
-      @timer.shutdown
+    @authorization_lock.synchronize do
+      @timer&.shutdown
       @timer = nil
-    end
-    if @auto_refresh && value && !value['refresh_token'].to_s.empty?
-      @timer = Concurrent::TimerTask.new(execution_interval: value['expires_in'] - 120, timeout_interval: 60) { self.refresh }
+      @token = value
+      @rejected_app_token = nil
+      interval = refresh_interval(value) if @auto_refresh && value
+      return unless interval
+
+      @timer = Concurrent::TimerTask.new(execution_interval: interval, timeout_interval: 60) do
+        @authorization_lock.synchronize { refresh if @token.equal?(value) }
+      end
       @timer.execute
     end
   end
@@ -45,44 +55,42 @@ class RingCentral
   # User authorization accepts jwt, auth_code with redirect_uri and optional
   # verifier, or the deprecated username, password and optional extension.
   def authorize(**options)
-    client_credentials = options.empty?
-    if client_credentials
-      if @client_id.to_s.empty? || @client_secret.to_s.empty?
-        raise ArgumentError, 'Client credentials authorization requires a client ID and client secret'
+    @authorization_lock.synchronize do
+      if options.empty?
+        validate_client_credentials
+        self.token = nil
+        return exchange_client_credentials
       end
-      payload = { grant_type: 'client_credentials' }
-    else
+
       payload = user_authorization_payload(**options)
+      self.token = nil
+      self.token = post(TOKEN_ENDPOINT, payload: payload).body
     end
-    self.token = nil
-    token = post('/restapi/oauth/token', payload: payload).body
-    if client_credentials
-      access_token = token['access_token'] if token.is_a?(Hash)
-      unless access_token.is_a?(String) && !access_token.empty?
-        raise 'Malformed OAuth response: missing access token'
-      end
-    end
-    self.token = token
   end
 
   def refresh
-    refresh_token = @token['refresh_token'] if @token
-    return if refresh_token.to_s.empty?
+    @authorization_lock.synchronize do
+      if client_credentials_token?(@token)
+        validate_client_credentials
+        return exchange_client_credentials
+      end
 
-    payload = {
-      grant_type: 'refresh_token',
-      refresh_token: refresh_token
-    }
-    self.token = nil
-    r = self.post('/restapi/oauth/token', payload: payload)
-    self.token = r.body
+      refresh_token = @token['refresh_token'] if @token
+      return if refresh_token.to_s.empty?
+
+      self.token = nil
+      self.token = post(TOKEN_ENDPOINT, payload: { grant_type: 'refresh_token', refresh_token: refresh_token }).body
+    end
   end
 
   def revoke
-    return if @token == nil
-    payload = { token: @token['access_token'] }
-    self.token = nil
-    self.post('/restapi/oauth/revoke', payload: payload)
+    @authorization_lock.synchronize do
+      return if @token == nil
+
+      payload = { token: @token['access_token'] }
+      self.token = nil
+      post('/restapi/oauth/revoke', payload: payload)
+    end
   end
 
   def authorize_uri(redirect_uri, hash = {})
@@ -95,116 +103,148 @@ class RingCentral
   end
 
   def get(endpoint, params = {})
-    r = @faraday.get do |req|
-      req.url endpoint
-      req.params = params
-      req.headers = headers
+    request(endpoint) do |token|
+      @faraday.get do |req|
+        req.url endpoint
+        req.params = params
+        req.headers = headers(token)
+      end
     end
-    if @debug_mode
-      puts r.status, r.body
-    end
-    if r.status >= 400
-      raise "HTTP status #{r.status}: 
-
-headers: #{r.headers}
-
-body: #{r.body}"
-    end
-    return r
   end
 
   def post(endpoint, payload: nil, params: {}, files: nil)
-    r = @faraday.post do |req|
-      req.url endpoint
-      req.params = params
-      if files != nil && files.size > 0 # send fax or MMS
-        io = StringIO.new(payload.to_json)
-        payload = {}
-        payload[:json] = Faraday::UploadIO.new(io, 'application/json')
-        payload[:attachment] = files.map{ |file| Faraday::UploadIO.new(file[0], file[1]) }
-        req.headers = headers
-        req.body = payload
-      elsif payload != nil && @token != nil
-        req.headers = headers.merge({ 'Content-Type': 'application/json' })
-        req.body = payload.to_json
-      else
-        req.headers = headers
-        req.body = payload
+    multipart = files && files.size > 0
+    request(endpoint, retry_unauthorized: !multipart) do |token|
+      @faraday.post do |req|
+        req.url endpoint
+        req.params = params
+        req.headers = headers(token)
+        if multipart # send fax or MMS
+          io = StringIO.new(payload.to_json)
+          req.body = {
+            json: Faraday::UploadIO.new(io, 'application/json'),
+            attachment: files.map { |file| Faraday::UploadIO.new(file[0], file[1]) },
+          }
+        elsif payload != nil && token != nil
+          req.headers['Content-Type'] = 'application/json'
+          req.body = payload.to_json
+        else
+          req.body = payload
+        end
       end
     end
-    if @debug_mode
-      puts r.status, r.body
-    end
-    if r.status >= 400
-      raise "HTTP status #{r.status}: 
-
-headers: #{r.headers}
-
-body: #{r.body}"
-    end
-    return r
   end
 
   def put(endpoint, payload: nil, params: {}, files: nil)
-    r = @faraday.put do |req|
-      req.url endpoint
-      req.params = params
-      req.headers = headers.merge({ 'Content-Type': 'application/json' })
-      req.body = payload.to_json
+    request(endpoint) do |token|
+      @faraday.put do |req|
+        req.url endpoint
+        req.params = params
+        req.headers = headers(token).merge({ 'Content-Type': 'application/json' })
+        req.body = payload.to_json
+      end
     end
-    if @debug_mode
-      puts r.status, r.body
-    end
-    if r.status >= 400
-      raise "HTTP status #{r.status}: 
-
-headers: #{r.headers}
-
-body: #{r.body}"
-    end
-    return r
   end
 
   def patch(endpoint, payload: nil, params: {}, files: nil)
-    r = @faraday.patch do |req|
-      req.url endpoint
-      req.params = params
-      req.headers = headers.merge({ 'Content-Type': 'application/json' })
-      req.body = payload.to_json
+    request(endpoint) do |token|
+      @faraday.patch do |req|
+        req.url endpoint
+        req.params = params
+        req.headers = headers(token).merge({ 'Content-Type': 'application/json' })
+        req.body = payload.to_json
+      end
     end
-    if @debug_mode
-      puts r.status, r.body
-    end
-    if r.status >= 400
-      raise "HTTP status #{r.status}: 
-
-headers: #{r.headers}
-
-body: #{r.body}"
-    end
-    return r
   end
 
   def delete(endpoint, params = {})
-    r = @faraday.delete do |req|
-      req.url endpoint
-      req.params = params
-      req.headers = headers
+    request(endpoint) do |token|
+      @faraday.delete do |req|
+        req.url endpoint
+        req.params = params
+        req.headers = headers(token)
+      end
     end
-    if @debug_mode
-      puts r.status, r.body
-    end
-    if r.status >= 400
-      raise "HTTP status #{r.status}: 
-
-headers: #{r.headers}
-
-body: #{r.body}"
-    end
-    return r
   end
 
   private
+
+    def validate_client_credentials
+      if @client_id.to_s.empty? || @client_secret.to_s.empty?
+        raise ArgumentError, 'Client credentials authorization requires a client ID and client secret'
+      end
+    end
+
+    def client_credentials_token?(token)
+      token.is_a?(Hash) && token['grant_type'] == CLIENT_CREDENTIALS_GRANT
+    end
+
+    def exchange_client_credentials
+      token = post(TOKEN_ENDPOINT, payload: { grant_type: CLIENT_CREDENTIALS_GRANT }).body
+      access_token = token['access_token'] if token.is_a?(Hash)
+      unless access_token.is_a?(String) && !access_token.empty?
+        raise 'Malformed OAuth response: missing access token'
+      end
+
+      expires_in = Float(token['expires_in'], exception: false)
+      token = token.merge('grant_type' => CLIENT_CREDENTIALS_GRANT)
+      token['expires_at'] = Time.now.to_f + expires_in if expires_in&.finite?
+      self.token = token
+    end
+
+    def refresh_interval(token)
+      if client_credentials_token?(token)
+        expires_at = Float(token['expires_at'], exception: false)
+        if expires_at&.finite?
+          remaining = expires_at - Time.now.to_f
+          return [remaining - [remaining / 2, 120].min, 1].max
+        end
+      elsif !token['refresh_token'].to_s.empty?
+        return token['expires_in'] - 120
+      end
+    end
+
+    def current_app_token
+      expires_at = Float(@token['expires_at'], exception: false)
+      expires_in = Float(@token['expires_in'], exception: false)
+      lead_time = expires_in&.positive? ? [expires_in / 2, 60].min : 0
+      if @rejected_app_token.equal?(@token) || @token['access_token'].to_s.empty? ||
+         (expires_at && expires_at <= Time.now.to_f + lead_time)
+        refresh
+      end
+      @token
+    end
+
+    def request(endpoint, retry_unauthorized: true)
+      token, renew_app_token = @authorization_lock.synchronize do
+        token = endpoint == TOKEN_ENDPOINT ? nil : @token
+        renew = client_credentials_token?(token) && same_origin?(endpoint)
+        [renew ? current_app_token : token, renew]
+      end
+      response = yield token
+
+      if renew_app_token && response.status == 401
+        retry_token = @authorization_lock.synchronize do
+          if client_credentials_token?(@token)
+            @rejected_app_token = token if @token.equal?(token)
+            current_app_token if retry_unauthorized
+          end
+        end
+        response = yield retry_token if retry_token
+      end
+
+      puts response.status, response.body if @debug_mode
+      if response.status >= 400
+        raise "HTTP status #{response.status}: \n\nheaders: #{response.headers}\n\nbody: #{response.body}"
+      end
+      response
+    end
+
+    def same_origin?(endpoint)
+      url = @faraday.build_url(endpoint)
+      origin = @faraday.url_prefix
+      url.scheme == origin.scheme && url.host&.casecmp?(origin.host) && url.port == origin.port
+    end
 
     def user_authorization_payload(username: nil, extension: nil, password: nil, auth_code: nil, redirect_uri: nil, jwt: nil, verifier: nil)
       if auth_code != nil
@@ -235,14 +275,10 @@ body: #{r.body}"
       Base64.encode64("#{@client_id}:#{@client_secret}").gsub(/\s/, '')
     end
 
-    def autorization_header
-      @token != nil ? "Bearer #{@token['access_token']}" : "Basic #{basic_key}"
-    end
-
-    def headers
+    def headers(token)
       user_agent_header = "ringcentral/ringcentral-ruby Ruby #{RUBY_VERSION} #{RUBY_PLATFORM}"
       {
-        'Authorization': autorization_header,
+        'Authorization': token ? "Bearer #{token['access_token']}" : "Basic #{basic_key}",
         'X-User-Agent': user_agent_header,
       }
     end

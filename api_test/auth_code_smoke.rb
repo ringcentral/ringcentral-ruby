@@ -74,7 +74,7 @@ redirect_uri = DEFAULT_REDIRECT_URI if redirect_uri.to_s.empty?
 callback = loopback_callback(redirect_uri)
 abort "Set RINGCENTRAL_REDIRECT_URI to a registered HTTP loopback URL with a port, such as #{DEFAULT_REDIRECT_URI}." unless callback
 
-OAuthSmoke.run('Authorization code', server, client_id, client_secret) do |client|
+OAuthSmoke.run('Authorization code', server, client_id, client_secret, test_renewal: ARGV.include?('--test-renewal')) do |client|
   verifier = SecureRandom.urlsafe_base64(32)
   code = wait_for_authorization_code(client, callback, redirect_uri, verifier)
   client.authorize(auth_code: code, redirect_uri: redirect_uri, verifier: verifier)
