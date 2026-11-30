@@ -35,46 +35,43 @@ class RingCentral
       @timer.shutdown
       @timer = nil
     end
-    if @auto_refresh && value != nil
+    if @auto_refresh && value && !value['refresh_token'].to_s.empty?
       @timer = Concurrent::TimerTask.new(execution_interval: value['expires_in'] - 120, timeout_interval: 60) { self.refresh }
       @timer.execute
     end
   end
 
-  def authorize(username: nil, extension: nil, password: nil, auth_code: nil, redirect_uri: nil, jwt: nil, verifier: nil)
-    if auth_code != nil
-      payload = {
-        grant_type: 'authorization_code',
-        code: auth_code,
-        redirect_uri: redirect_uri,
-      }
-      if verifier != nil
-        payload["code_verifier"] = verifier
+  # Call without arguments to authorize using the client credentials grant.
+  # User authorization accepts jwt, auth_code with redirect_uri and optional
+  # verifier, or the deprecated username, password and optional extension.
+  def authorize(**options)
+    client_credentials = options.empty?
+    if client_credentials
+      if @client_id.to_s.empty? || @client_secret.to_s.empty?
+        raise ArgumentError, 'Client credentials authorization requires a client ID and client secret'
       end
-    elsif jwt != nil
-      payload = {
-        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-        assertion: jwt
-      }
+      payload = { grant_type: 'client_credentials' }
     else
-      warn('Password auth is deprecated. Use JWT auth or OAuth instead.')
-      payload = {
-        grant_type: 'password',
-        username: username,
-        extension: extension,
-        password: password,
-      }
+      payload = user_authorization_payload(**options)
     end
     self.token = nil
-    r = self.post('/restapi/oauth/token', payload: payload)
-    self.token = r.body
+    token = post('/restapi/oauth/token', payload: payload).body
+    if client_credentials
+      access_token = token['access_token'] if token.is_a?(Hash)
+      unless access_token.is_a?(String) && !access_token.empty?
+        raise 'Malformed OAuth response: missing access token'
+      end
+    end
+    self.token = token
   end
 
   def refresh
-    return if @token == nil
+    refresh_token = @token['refresh_token'] if @token
+    return if refresh_token.to_s.empty?
+
     payload = {
       grant_type: 'refresh_token',
-      refresh_token: @token['refresh_token']
+      refresh_token: refresh_token
     }
     self.token = nil
     r = self.post('/restapi/oauth/token', payload: payload)
@@ -208,6 +205,31 @@ body: #{r.body}"
   end
 
   private
+
+    def user_authorization_payload(username: nil, extension: nil, password: nil, auth_code: nil, redirect_uri: nil, jwt: nil, verifier: nil)
+      if auth_code != nil
+        payload = {
+          grant_type: 'authorization_code',
+          code: auth_code,
+          redirect_uri: redirect_uri,
+        }
+        payload['code_verifier'] = verifier if verifier != nil
+        payload
+      elsif jwt != nil
+        {
+          grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+          assertion: jwt
+        }
+      else
+        warn('Password auth is deprecated. Use JWT auth or OAuth instead.')
+        {
+          grant_type: 'password',
+          username: username,
+          extension: extension,
+          password: password,
+        }
+      end
+    end
 
     def basic_key
       Base64.encode64("#{@client_id}:#{@client_secret}").gsub(/\s/, '')

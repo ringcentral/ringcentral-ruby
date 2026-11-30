@@ -83,6 +83,22 @@ expect(r).not_to be_nil
 expect('101').to eq(r.body['extensionNumber'])
 ```
 
+### Client credentials
+
+For an app configured for the OAuth client credentials grant, initialize the SDK
+with the app's client ID and secret, then call `authorize` without arguments.
+
+```ruby
+require 'ringcentral'
+
+rc = RingCentral.new(ENV.fetch('RINGCENTRAL_CLIENT_ID'), ENV.fetch('RINGCENTRAL_CLIENT_SECRET'))
+rc.authorize
+account = rc.get('/restapi/v2/accounts/~').body
+```
+
+Call `authorize` again when the access token expires. Automatic refresh applies
+only to tokens issued with a refresh token.
+
 ## Samples
 
 For more code samples, please refer to the test cases in `spec` folder.
@@ -260,6 +276,40 @@ bundle exec rspec spec/ringcentral_spec.rb:15
 
 Coverage is written to `coverage/index.html` for both full and selected runs.
 A selected run measures only the SDK code exercised by those examples.
+
+### OAuth smoke tests
+
+Set `RINGCENTRAL_SERVER_URL`, `RINGCENTRAL_CLIENT_ID`, and
+`RINGCENTRAL_CLIENT_SECRET` in `.env` or export them in your shell. Use an app
+configured for the grant you are testing. Each smoke test requests an access
+token, verifies that `GET /restapi/v2/accounts/~` returns an account ID, and
+prints the account response as formatted JSON.
+
+**Client credentials**
+
+```sh
+bundle exec ruby api_test/client_credentials_smoke.rb
+```
+
+**JWT**
+
+Also set `RINGCENTRAL_JWT_TOKEN` to the JWT for the test extension.
+
+```sh
+bundle exec ruby api_test/jwt_smoke.rb
+```
+
+**Authorization code**
+
+Register `http://localhost:5000/oauth2callback` as an app redirect URI, or set
+`RINGCENTRAL_REDIRECT_URI` to another registered HTTP loopback URL with an
+explicit port. Open the printed URL in your browser and approve the request
+within five minutes. The smoke test checks the callback state and exchanges
+the code using PKCE.
+
+```sh
+bundle exec ruby api_test/auth_code_smoke.rb
+```
 
 ### Continuous integration
 

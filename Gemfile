@@ -10,4 +10,5 @@ group :test do
   gem 'dotenv'
   gem 'rspec'
   gem 'simplecov'
+  gem 'webrick'
 end
