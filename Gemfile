@@ -1,6 +1,6 @@
 source 'https://rubygems.org'
 
-gem 'addressable', '2.9.2'
+gem 'addressable', '2.10.0'
 gem 'concurrent-ruby', '1.3.8'
 gem 'faraday', '2.15.1'
 gem 'faraday-multipart', '1.2.0'
