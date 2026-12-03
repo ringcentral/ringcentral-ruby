@@ -122,20 +122,6 @@ will run into a collision error when attempting to initialize the
 <span class='id identifier rubyid_expect'>expect</span><span class='lparen'>(</span><span class='id identifier rubyid_r'>r</span><span class='rparen'>)</span><span class='period'>.</span><span class='id identifier rubyid_not_to'>not_to</span> <span class='id identifier rubyid_be_nil'>be_nil</span>
 <span class='id identifier rubyid_expect'>expect</span><span class='lparen'>(</span><span class='tstring'><span class='tstring_beg'>&#39;</span><span class='tstring_content'>101</span><span class='tstring_end'>&#39;</span></span><span class='rparen'>)</span><span class='period'>.</span><span class='id identifier rubyid_to'>to</span> <span class='id identifier rubyid_eq'>eq</span><span class='lparen'>(</span><span class='id identifier rubyid_r'>r</span><span class='period'>.</span><span class='id identifier rubyid_body'>body</span><span class='lbracket'>[</span><span class='tstring'><span class='tstring_beg'>&#39;</span><span class='tstring_content'>extensionNumber</span><span class='tstring_end'>&#39;</span></span><span class='rbracket'>]</span><span class='rparen'>)</span>
 </code></pre>
-<h3 id="Client_credentials">Client credentials</h3>
-<p>For an app configured for the OAuth client credentials grant, initialize the SDK
-with the app's client ID and secret, then call <code>authorize</code> without arguments.</p>
-<pre class="code ruby"><code class="ruby"><span class='id identifier rubyid_require'>require</span> <span class='tstring'><span class='tstring_beg'>&#39;</span><span class='tstring_content'>ringcentral</span><span class='tstring_end'>&#39;</span></span>
-
-<span class='id identifier rubyid_rc'>rc</span> <span class='op'>=</span> <span class='const'><span class='object_link'><a href="RingCentral.html" title="RingCentral (class)">RingCentral</a></span></span><span class='period'>.</span><span class='id identifier rubyid_new'><span class='object_link'><a href="RingCentral.html#initialize-instance_method" title="RingCentral#initialize (method)">new</a></span></span><span class='lparen'>(</span><span class='const'>ENV</span><span class='period'>.</span><span class='id identifier rubyid_fetch'>fetch</span><span class='lparen'>(</span><span class='tstring'><span class='tstring_beg'>&#39;</span><span class='tstring_content'>RINGCENTRAL_CLIENT_ID</span><span class='tstring_end'>&#39;</span></span><span class='rparen'>)</span><span class='comma'>,</span> <span class='const'>ENV</span><span class='period'>.</span><span class='id identifier rubyid_fetch'>fetch</span><span class='lparen'>(</span><span class='tstring'><span class='tstring_beg'>&#39;</span><span class='tstring_content'>RINGCENTRAL_CLIENT_SECRET</span><span class='tstring_end'>&#39;</span></span><span class='rparen'>)</span><span class='rparen'>)</span>
-<span class='id identifier rubyid_rc'>rc</span><span class='period'>.</span><span class='id identifier rubyid_authorize'>authorize</span>
-<span class='id identifier rubyid_account'>account</span> <span class='op'>=</span> <span class='id identifier rubyid_rc'>rc</span><span class='period'>.</span><span class='id identifier rubyid_get'>get</span><span class='lparen'>(</span><span class='tstring'><span class='tstring_beg'>&#39;</span><span class='tstring_content'>/restapi/v2/accounts/~</span><span class='tstring_end'>&#39;</span></span><span class='rparen'>)</span><span class='period'>.</span><span class='id identifier rubyid_body'>body</span>
-</code></pre>
-<p>The SDK repeats the client credentials exchange when an API request needs a new
-access token. Call <code>rc.refresh</code> to renew the token explicitly, or set
-<code>rc.auto_refresh = true</code> before authorization to schedule renewal in the
-background. If you save the token for reuse, keep its <code>grant_type</code> and <code>expires_at</code>
-fields so the SDK can renew it after loading it again.</p>
 <h2 id="Samples">Samples</h2>
 <p>For more code samples, please refer to the test cases in <code>spec</code> folder.</p>
 <h2 id="How_to_specify_query_parameters">How to specify query parameters</h2>
@@ -151,8 +137,9 @@ fields so the SDK can renew it after loading it again.</p>
 <p>Above will be translated to
 <code>/restapi/v1.0/account/~/extension?hello=world1&amp;hello=world2</code>.</p>
 <h3 id="Token_Refresh">Token Refresh</h3>
-<p>Call <code>rc.refresh</code> to renew an access token explicitly. Set <code>rc.auto_refresh = true</code>
-before authorization to schedule renewal in the background.</p>
+<p>Access token expires. You need to call <code>rc.refresh()</code> before it expires. If you
+want the SDK to do auto refresh please <code>rc.auto_refresh = true</code> before
+authorization.</p>
 <h3 id="Load_pre_existing_token">Load pre-existing token</h3>
 <p>Let's say you already have a token. Then you can load it like this:
 <code>rc.token = your_token_object</code>. The benefit of loading a preexisting token is
@@ -260,38 +247,6 @@ bundle exec rspec spec/ringcentral_spec.rb:15
 </code></pre>
 <p>Coverage is written to <code>coverage/index.html</code> for both full and selected runs.
 A selected run measures only the SDK code exercised by those examples.</p>
-<h3 id="OAuth_smoke_tests">OAuth smoke tests</h3>
-<p>Set <code>RINGCENTRAL_SERVER_URL</code>, <code>RINGCENTRAL_CLIENT_ID</code>, and
-<code>RINGCENTRAL_CLIENT_SECRET</code> in <code>.env</code> or export them in your shell. Use an app
-configured for the grant you are testing. Each smoke test requests an access
-token, verifies that <code>GET /restapi/v2/accounts/~</code> returns an account ID, and
-prints the account response as formatted JSON.</p>
-<p><strong>Client credentials</strong></p>
-<pre class="code sh"><code class="sh">bundle exec ruby api_test/client_credentials_smoke.rb
-</code></pre>
-<p>Add <code>--test-renewal</code> to simulate expiry and verify that a second account lookup
-automatically renews the token and returns the same account.</p>
-<pre class="code sh"><code class="sh">bundle exec ruby api_test/client_credentials_smoke.rb --test-renewal
-</code></pre>
-<p><strong>JWT</strong></p>
-<p>Also set <code>RINGCENTRAL_JWT_TOKEN</code> to the JWT for the test extension.</p>
-<pre class="code sh"><code class="sh">bundle exec ruby api_test/jwt_smoke.rb
-</code></pre>
-<p>Add <code>--test-renewal</code> to exchange the refresh token and verify that the renewed
-access token can retrieve the same account.</p>
-<pre class="code sh"><code class="sh">bundle exec ruby api_test/jwt_smoke.rb --test-renewal
-</code></pre>
-<p><strong>Authorization code</strong></p>
-<p>Register <code>http://localhost:5000/oauth2callback</code> as an app redirect URI, or set
-<code>RINGCENTRAL_REDIRECT_URI</code> to another registered HTTP loopback URL with an
-explicit port. Open the printed URL in your browser and approve the request
-within five minutes. The smoke test checks the callback state and exchanges
-the code using PKCE.</p>
-<pre class="code sh"><code class="sh">bundle exec ruby api_test/auth_code_smoke.rb
-</code></pre>
-<p>Add <code>--test-renewal</code> to verify the refresh-token exchange after browser approval.</p>
-<pre class="code sh"><code class="sh">bundle exec ruby api_test/auth_code_smoke.rb --test-renewal
-</code></pre>
 <h3 id="Continuous_integration">Continuous integration</h3>
 <p>Normal push/PR CI and release-tag validation run the complete live suite on Ruby
 3.3, 3.4 and 4.0. Matrix entries run sequentially against the shared account,
@@ -317,7 +272,7 @@ Environment protections remain in force; no secret values belong in PRs or logs.
 <p>MIT</p></div></div>
 
       <div id="footer">
-  Generated on Tue Dec  1 08:16:48 2026 by
+  Generated on Thu Dec  3 21:58:26 2026 by
   <a href="https://yardoc.org" title="Yay! A Ruby Documentation Tool" target="_parent">yard</a>
   0.9.46 (ruby-4.0.9).
 </div>
