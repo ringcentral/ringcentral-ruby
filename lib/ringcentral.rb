@@ -6,6 +6,9 @@ require 'faraday'
 require 'faraday/multipart'
 
 class RingCentral
+  CLIENT_CREDENTIALS_GRANT = 'client_credentials'.freeze
+  private_constant :CLIENT_CREDENTIALS_GRANT
+
   def self.PRODUCTION_SERVER
     'https://platform.ringcentral.com'
   end
@@ -41,7 +44,13 @@ class RingCentral
     end
   end
 
-  def authorize(username: nil, extension: nil, password: nil, auth_code: nil, redirect_uri: nil, jwt: nil, verifier: nil)
+  def authorize(**options)
+    return exchange_client_credentials if options.empty?
+
+    authorize_user(**options)
+  end
+
+  private def authorize_user(username: nil, extension: nil, password: nil, auth_code: nil, redirect_uri: nil, jwt: nil, verifier: nil)
     if auth_code != nil
       payload = {
         grant_type: 'authorization_code',
@@ -72,6 +81,8 @@ class RingCentral
 
   def refresh
     return if @token == nil
+    return exchange_client_credentials if @token['grant_type'] == CLIENT_CREDENTIALS_GRANT
+
     payload = {
       grant_type: 'refresh_token',
       refresh_token: @token['refresh_token']
@@ -208,6 +219,12 @@ body: #{r.body}"
   end
 
   private
+
+    def exchange_client_credentials
+      self.token = nil
+      response = self.post('/restapi/oauth/token', payload: { grant_type: CLIENT_CREDENTIALS_GRANT })
+      self.token = response.body.merge('grant_type' => CLIENT_CREDENTIALS_GRANT)
+    end
 
     def basic_key
       Base64.encode64("#{@client_id}:#{@client_secret}").gsub(/\s/, '')
