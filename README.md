@@ -83,25 +83,6 @@ expect(r).not_to be_nil
 expect('101').to eq(r.body['extensionNumber'])
 ```
 
-### Client credentials
-
-For an app configured for the OAuth client credentials grant, initialize the SDK
-with the app's client ID and secret, then call `authorize` without arguments.
-
-```ruby
-require 'ringcentral'
-
-rc = RingCentral.new(ENV.fetch('RINGCENTRAL_CLIENT_ID'), ENV.fetch('RINGCENTRAL_CLIENT_SECRET'))
-rc.authorize
-account = rc.get('/restapi/v2/accounts/~').body
-```
-
-The SDK repeats the client credentials exchange when an API request needs a new
-access token. Call `rc.refresh` to renew the token explicitly, or set
-`rc.auto_refresh = true` before authorization to schedule renewal in the
-background. If you save the token for reuse, keep its `grant_type` and `expires_at`
-fields so the SDK can renew it after loading it again.
-
 ## Samples
 
 For more code samples, please refer to the test cases in `spec` folder.
@@ -131,8 +112,9 @@ Above will be translated to
 
 ### Token Refresh
 
-Call `rc.refresh` to renew an access token explicitly. Set `rc.auto_refresh = true`
-before authorization to schedule renewal in the background.
+Access token expires. You need to call `rc.refresh()` before it expires. If you
+want the SDK to do auto refresh please `rc.auto_refresh = true` before
+authorization.
 
 ### Load pre-existing token
 
@@ -278,60 +260,6 @@ bundle exec rspec spec/ringcentral_spec.rb:15
 
 Coverage is written to `coverage/index.html` for both full and selected runs.
 A selected run measures only the SDK code exercised by those examples.
-
-### OAuth smoke tests
-
-Set `RINGCENTRAL_SERVER_URL`, `RINGCENTRAL_CLIENT_ID`, and
-`RINGCENTRAL_CLIENT_SECRET` in `.env` or export them in your shell. Use an app
-configured for the grant you are testing. Each smoke test requests an access
-token, verifies that `GET /restapi/v2/accounts/~` returns an account ID, and
-prints the account response as formatted JSON.
-
-**Client credentials**
-
-```sh
-bundle exec ruby api_test/client_credentials_smoke.rb
-```
-
-Add `--test-renewal` to simulate expiry and verify that a second account lookup
-automatically renews the token and returns the same account.
-
-```sh
-bundle exec ruby api_test/client_credentials_smoke.rb --test-renewal
-```
-
-**JWT**
-
-Also set `RINGCENTRAL_JWT_TOKEN` to the JWT for the test extension.
-
-```sh
-bundle exec ruby api_test/jwt_smoke.rb
-```
-
-Add `--test-renewal` to exchange the refresh token and verify that the renewed
-access token can retrieve the same account.
-
-```sh
-bundle exec ruby api_test/jwt_smoke.rb --test-renewal
-```
-
-**Authorization code**
-
-Register `http://localhost:5000/oauth2callback` as an app redirect URI, or set
-`RINGCENTRAL_REDIRECT_URI` to another registered HTTP loopback URL with an
-explicit port. Open the printed URL in your browser and approve the request
-within five minutes. The smoke test checks the callback state and exchanges
-the code using PKCE.
-
-```sh
-bundle exec ruby api_test/auth_code_smoke.rb
-```
-
-Add `--test-renewal` to verify the refresh-token exchange after browser approval.
-
-```sh
-bundle exec ruby api_test/auth_code_smoke.rb --test-renewal
-```
 
 ### Continuous integration
 
